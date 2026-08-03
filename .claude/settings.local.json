@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "WebFetch(domain:medium.com)",
+      "Bash(go mod init my-redis-go)",
+      "Bash(go build -o my-redis-go .)"
+    ]
+  }
+}

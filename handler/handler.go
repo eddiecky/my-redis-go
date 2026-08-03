@@ -1,0 +1,224 @@
+package handler
+
+import (
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+
+	"my-redis-go/resp"
+	"my-redis-go/store"
+)
+
+// Handler processes RESP commands
+type Handler struct {
+	store *store.Store
+}
+
+// New creates a new command handler
+func New(s *store.Store) *Handler {
+	return &Handler{store: s}
+}
+
+// HandleConnection handles a single client connection
+func (h *Handler) HandleConnection(conn net.Conn) {
+	defer conn.Close()
+
+	reader := resp.NewResp(conn)
+
+	for {
+		value, err := reader.Read()
+		if err != nil {
+			return // connection closed or error
+		}
+
+		if value.Type != "array" {
+			continue
+		}
+
+		command := strings.ToUpper(value.Array[0].Bulk)
+		args := make([]string, 0, len(value.Array)-1)
+		for i := 1; i < len(value.Array); i++ {
+			args = append(args, value.Array[i].Bulk)
+		}
+
+		response := h.handleCommand(command, args)
+		conn.Write(response.Marshal())
+	}
+}
+
+func (h *Handler) handleCommand(command string, args []string) resp.Value {
+	switch command {
+	case "PING":
+		if len(args) > 0 {
+			return resp.Value{Type: "simple-string", Str: "PONG"}
+		}
+		return resp.Value{Type: "simple-string", Str: h.store.Ping()}
+
+	case "SET":
+		if len(args) < 2 {
+			return resp.Value{Type: "error", Str: "ERR wrong number of arguments for 'set' command"}
+		}
+		err := h.store.Set(args[0], args[1], args[2:]...)
+		if err != nil {
+			return resp.Value{Type: "error", Str: err.Error()}
+		}
+		return resp.Value{Type: "simple-string", Str: "OK"}
+
+	case "GET":
+		if len(args) != 1 {
+			return resp.Value{Type: "error", Str: "ERR wrong number of arguments for 'get' command"}
+		}
+		val, ok := h.store.Get(args[0])
+		if !ok {
+			return resp.Value{Type: "null-bulk"}
+		}
+		return resp.Value{Type: "bulk", Bulk: val}
+
+	case "DEL":
+		if len(args) < 1 {
+			return resp.Value{Type: "error", Str: "ERR wrong number of arguments for 'del' command"}
+		}
+		count := h.store.Del(args...)
+		return resp.Value{Type: "integer", Num: count}
+
+	case "HSET":
+		if len(args) < 3 || len(args)%2 != 1 {
+			return resp.Value{Type: "error", Str: "ERR wrong number of arguments for 'hset' command"}
+		}
+		count := h.store.HSet(args[0], args[1:]...)
+		return resp.Value{Type: "integer", Num: count}
+
+	case "HGET":
+		if len(args) != 2 {
+			return resp.Value{Type: "error", Str: "ERR wrong number of arguments for 'hget' command"}
+		}
+		val, ok := h.store.HGet(args[0], args[1])
+		if !ok {
+			return resp.Value{Type: "null-bulk"}
+		}
+		return resp.Value{Type: "bulk", Bulk: val}
+
+	case "HGETALL":
+		if len(args) != 1 {
+			return resp.Value{Type: "error", Str: "ERR wrong number of arguments for 'hgetall' command"}
+		}
+		fields, ok := h.store.HGetAll(args[0])
+		if !ok {
+			return resp.Value{Type: "null-bulk"}
+		}
+		var result []resp.Value
+		for k, v := range fields {
+			result = append(result, resp.Value{Type: "bulk", Bulk: k})
+			result = append(result, resp.Value{Type: "bulk", Bulk: v})
+		}
+		return resp.Value{Type: "array", Array: result}
+
+	case "LPUSH":
+		if len(args) < 2 {
+			return resp.Value{Type: "error", Str: "ERR wrong number of arguments for 'lpush' command"}
+		}
+		length := h.store.LPush(args[0], args[1:]...)
+		return resp.Value{Type: "integer", Num: length}
+
+	case "RPUSH":
+		if len(args) < 2 {
+			return resp.Value{Type: "error", Str: "ERR wrong number of arguments for 'rpush' command"}
+		}
+		length := h.store.RPush(args[0], args[1:]...)
+		return resp.Value{Type: "integer", Num: length}
+
+	case "LRANGE":
+		if len(args) != 3 {
+			return resp.Value{Type: "error", Str: "ERR wrong number of arguments for 'lrange' command"}
+		}
+		start, err := strconv.Atoi(args[1])
+		if err != nil {
+			return resp.Value{Type: "error", Str: "ERR value is not an integer or out of range"}
+		}
+		stop, err := strconv.Atoi(args[2])
+		if err != nil {
+			return resp.Value{Type: "error", Str: "ERR value is not an integer or out of range"}
+		}
+		items, ok := h.store.LRange(args[0], start, stop)
+		if !ok {
+			return resp.Value{Type: "null-bulk"}
+		}
+		result := make([]resp.Value, len(items))
+		for i, item := range items {
+			result[i] = resp.Value{Type: "bulk", Bulk: item}
+		}
+		return resp.Value{Type: "array", Array: result}
+
+	case "LPOP":
+		if len(args) != 1 {
+			return resp.Value{Type: "error", Str: "ERR wrong number of arguments for 'lpop' command"}
+		}
+		val, ok := h.store.LPop(args[0])
+		if !ok {
+			return resp.Value{Type: "null-bulk"}
+		}
+		return resp.Value{Type: "bulk", Bulk: val}
+
+	case "RPOP":
+		if len(args) != 1 {
+			return resp.Value{Type: "error", Str: "ERR wrong number of arguments for 'rpop' command"}
+		}
+		val, ok := h.store.RPop(args[0])
+		if !ok {
+			return resp.Value{Type: "null-bulk"}
+		}
+		return resp.Value{Type: "bulk", Bulk: val}
+
+	case "SADD":
+		if len(args) < 2 {
+			return resp.Value{Type: "error", Str: "ERR wrong number of arguments for 'sadd' command"}
+		}
+		count := h.store.SAdd(args[0], args[1:]...)
+		return resp.Value{Type: "integer", Num: count}
+
+	case "SMEMBERS":
+		if len(args) != 1 {
+			return resp.Value{Type: "error", Str: "ERR wrong number of arguments for 'smembers' command"}
+		}
+		members, ok := h.store.SMembers(args[0])
+		if !ok {
+			return resp.Value{Type: "null-bulk"}
+		}
+		result := make([]resp.Value, len(members))
+		for i, member := range members {
+			result[i] = resp.Value{Type: "bulk", Bulk: member}
+		}
+		return resp.Value{Type: "array", Array: result}
+
+	case "SREM":
+		if len(args) < 2 {
+			return resp.Value{Type: "error", Str: "ERR wrong number of arguments for 'srem' command"}
+		}
+		count := h.store.SRem(args[0], args[1:]...)
+		return resp.Value{Type: "integer", Num: count}
+
+	case "SISMEMBER":
+		if len(args) != 2 {
+			return resp.Value{Type: "error", Str: "ERR wrong number of arguments for 'sismember' command"}
+		}
+		isMember, ok := h.store.SIsMember(args[0], args[1])
+		if !ok {
+			return resp.Value{Type: "null-bulk"}
+		}
+		return resp.Value{Type: "integer", Num: isMember}
+
+	case "INFO":
+		return resp.Value{Type: "bulk", Bulk: h.store.Info()}
+
+	case "FLUSHDB":
+		h.store.FlushDB()
+		return resp.Value{Type: "simple-string", Str: "OK"}
+
+	case "COMMAND":
+		return resp.Value{Type: "simple-string", Str: "OK"}
+
+	default:
+		return resp.Value{Type: "error", Str: fmt.Sprintf("ERR unknown command '%s'", strings.ToLower(command))}
+	}
+}
