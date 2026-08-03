@@ -283,10 +283,9 @@ func (h *Handler) handleHello(args []string) resp.Value {
 		return resp.Value{Type: "error", Str: "NOAUTH Authentication required."}
 	}
 
-	proto := version
-	if proto != 2 && proto != 3 {
-		proto = 2
-	}
+	// This server only implements RESP2 serialization, so we always report proto: 2
+	// even when the client requests HELLO 3. The client will stay in RESP2 mode.
+	proto := 2
 
 	// Return hello response (flat array of key-value pairs for wide client compatibility)
 	keyValues := []resp.Value{
