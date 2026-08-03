@@ -7,13 +7,27 @@ import (
 	"strconv"
 )
 
-// RESP types
+// RESP2 types
 const (
 	SIMPLE_STRING = '+'
 	ERROR         = '-'
 	INTEGER       = ':'
 	BULK_STRING   = '$'
 	ARRAY         = '*'
+)
+
+// RESP3 types
+const (
+	RESP3_NULL    = '_'
+	RESP3_BOOL    = '#'
+	RESP3_DOUBLE  = ','
+	RESP3_BIGINT  = '('
+	RESP3_BLOBERR = '!'
+	RESP3_VERBATIM = '='
+	RESP3_MAP     = '%'
+	RESP3_SET     = '~'
+	RESP3_ATTR    = '|'
+	RESP3_PUSH    = '>'
 )
 
 // Value represents a parsed RESP value
@@ -71,6 +85,16 @@ func (r *Resp) Read() (Value, error) {
 		return r.readArray()
 	case BULK_STRING:
 		return r.readBulk()
+	case SIMPLE_STRING:
+		return r.readSimple()
+	case INTEGER:
+		return r.readIntegerValue()
+	case ERROR:
+		return r.readError()
+	case RESP3_NULL:
+		return r.readNull()
+	case RESP3_BOOL:
+		return r.readBoolean()
 	default:
 		return Value{}, fmt.Errorf("unknown RESP type: %v", string(_type))
 	}
@@ -116,6 +140,56 @@ func (r *Resp) readBulk() (Value, error) {
 	}
 
 	return Value{Type: "bulk", Bulk: string(bulk[:length])}, nil
+}
+
+func (r *Resp) readSimple() (Value, error) {
+	line, err := r.readLine()
+	if err != nil {
+		return Value{}, err
+	}
+	return Value{Type: "simple-string", Str: string(line)}, nil
+}
+
+func (r *Resp) readIntegerValue() (Value, error) {
+	line, err := r.readLine()
+	if err != nil {
+		return Value{}, err
+	}
+	n, err := strconv.Atoi(string(line))
+	if err != nil {
+		return Value{}, err
+	}
+	return Value{Type: "integer", Num: n}, nil
+}
+
+func (r *Resp) readError() (Value, error) {
+	line, err := r.readLine()
+	if err != nil {
+		return Value{}, err
+	}
+	return Value{Type: "error", Str: string(line)}, nil
+}
+
+func (r *Resp) readNull() (Value, error) {
+	line, err := r.readLine()
+	if err != nil {
+		return Value{}, err
+	}
+	if len(line) != 0 {
+		return Value{}, fmt.Errorf("invalid RESP3 null value")
+	}
+	return Value{Type: "null-bulk"}, nil
+}
+
+func (r *Resp) readBoolean() (Value, error) {
+	line, err := r.readLine()
+	if err != nil {
+		return Value{}, err
+	}
+	if len(line) != 1 {
+		return Value{}, fmt.Errorf("invalid RESP3 boolean value")
+	}
+	return Value{Type: "integer", Num: 1}, nil // map bool to 1 for simplicity
 }
 
 // Marshal converts a Value to RESP format bytes

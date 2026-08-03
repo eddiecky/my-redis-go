@@ -44,7 +44,7 @@ func (h *Handler) HandleConnection(conn net.Conn) {
 			args = append(args, value.Array[i].Bulk)
 		}
 
-		if !authenticated && command != "AUTH" {
+		if !authenticated && command != "AUTH" && command != "HELLO" {
 			conn.Write(resp.Value{Type: "error", Str: "NOAUTH Authentication required."}.Marshal())
 			continue
 		}
@@ -59,6 +59,9 @@ func (h *Handler) HandleConnection(conn net.Conn) {
 
 func (h *Handler) handleCommand(command string, args []string) resp.Value {
 	switch command {
+	case "HELLO":
+		return h.handleHello(args)
+
 	case "PING":
 		if len(args) > 0 {
 			return resp.Value{Type: "simple-string", Str: "PONG"}
@@ -243,4 +246,46 @@ func (h *Handler) handleCommand(command string, args []string) resp.Value {
 	default:
 		return resp.Value{Type: "error", Str: fmt.Sprintf("ERR unknown command '%s'", strings.ToLower(command))}
 	}
+}
+
+func (h *Handler) handleHello(args []string) resp.Value {
+	if len(args) < 1 {
+		return resp.Value{Type: "error", Str: "ERR wrong number of arguments for 'hello' command"}
+	}
+
+	version, err := strconv.Atoi(args[0])
+	if err != nil {
+		return resp.Value{Type: "error", Str: "ERR Protocol version must be a number"}
+	}
+
+	if version != 2 && version != 3 {
+		return resp.Value{Type: "error", Str: "ERR unsupported protocol version"}
+	}
+
+	// RESP3 authentication via AUTH in HELLO args (optional)
+	if len(args) >= 3 && strings.ToUpper(args[1]) == "AUTH" {
+		if h.password != "" && args[2] != h.password {
+			return resp.Value{Type: "error", Str: "WRONGPASS invalid username-password pair or user is disabled."}
+		}
+	}
+
+	// Return RESP2 hello response (map as flat array of key-value pairs)
+	keyValues := []resp.Value{
+		{Type: "bulk", Bulk: "server"},
+		{Type: "bulk", Bulk: "my-redis-go"},
+		{Type: "bulk", Bulk: "version"},
+		{Type: "bulk", Bulk: "1.0.0"},
+		{Type: "bulk", Bulk: "proto"},
+		{Type: "integer", Num: 2}, // We only support RESP2 for now
+		{Type: "bulk", Bulk: "id"},
+		{Type: "integer", Num: 1},
+		{Type: "bulk", Bulk: "mode"},
+		{Type: "bulk", Bulk: "standalone"},
+		{Type: "bulk", Bulk: "role"},
+		{Type: "bulk", Bulk: "master"},
+		{Type: "bulk", Bulk: "modules"},
+		{Type: "array", Array: []resp.Value{}},
+	}
+
+	return resp.Value{Type: "array", Array: keyValues}
 }
