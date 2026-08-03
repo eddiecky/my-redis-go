@@ -424,6 +424,75 @@ func (s *Store) SIsMember(key, member string) (int, bool) {
 
 // ==================== PING / INFO / FLUSHDB ====================
 
+// Exists returns how many keys exist
+func (s *Store) Exists(keys ...string) int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	count := 0
+	for _, key := range keys {
+		if !s.isExpired(key) {
+			if _, ok := s.data[key]; ok {
+				count++
+			}
+		}
+	}
+	return count
+}
+
+// Expire sets TTL in seconds on a key
+func (s *Store) Expire(key string, seconds int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.isExpired(key) {
+		return false
+	}
+	val, ok := s.data[key]
+	if !ok {
+		return false
+	}
+	val.ExpiresAt = time.Now().Add(time.Duration(seconds) * time.Second)
+	s.data[key] = val
+	return true
+}
+
+// TTL returns remaining TTL in seconds, -1 if no expiry, -2 if key doesn't exist
+func (s *Store) TTL(key string) int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	if s.isExpired(key) {
+		return -2
+	}
+	val, ok := s.data[key]
+	if !ok {
+		return -2
+	}
+	if val.ExpiresAt.IsZero() {
+		return -1
+	}
+	remaining := int(time.Until(val.ExpiresAt).Seconds())
+	if remaining < 0 {
+		return -2
+	}
+	return remaining
+}
+
+// DBSize returns number of keys
+func (s *Store) DBSize() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	count := 0
+	for key := range s.data {
+		if !s.isExpired(key) {
+			count++
+		}
+	}
+	return count
+}
+
 // Ping returns PONG
 func (s *Store) Ping() string {
 	return "PONG"
@@ -438,6 +507,85 @@ func (s *Store) Info() string {
 			"db0:keys=%d\r\n",
 		len(s.data),
 	)
+}
+
+// Keys returns all keys matching the glob pattern
+func (s *Store) Keys(pattern string) []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	var keys []string
+	for key := range s.data {
+		if s.isExpired(key) {
+			continue
+		}
+		if matchPattern(key, pattern) {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
+// matchPattern performs simple glob matching (supports *, ?, [chars])
+func matchPattern(s, pattern string) bool {
+	if pattern == "*" {
+		return true
+	}
+	return globMatch([]rune(s), []rune(pattern), 0, 0)
+}
+
+func globMatch(s, p []rune, si, pi int) bool {
+	for pi < len(p) {
+		switch p[pi] {
+		case '*':
+			pi++
+			if pi == len(p) {
+				return true
+			}
+			for si <= len(s) {
+				if globMatch(s, p, si, pi) {
+					return true
+				}
+				si++
+			}
+			return false
+		case '?':
+			if si >= len(s) {
+				return false
+			}
+			si++
+			pi++
+		case '[':
+			if si >= len(s) {
+				return false
+			}
+			end := pi + 1
+			negate := false
+			if end < len(p) && p[end] == '!' {
+				negate = true
+				end++
+			}
+			matched := false
+			for end < len(p) && p[end] != ']' {
+				if p[end] == s[si] {
+					matched = true
+				}
+				end++
+			}
+			if matched == negate {
+				return false
+			}
+			si++
+			pi = end + 1
+		default:
+			if si >= len(s) || s[si] != p[pi] {
+				return false
+			}
+			si++
+			pi++
+		}
+	}
+	return si == len(s)
 }
 
 // FlushDB removes all keys

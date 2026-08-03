@@ -117,6 +117,17 @@ func (h *Handler) handleCommand(command string, args []string) resp.Value {
 		count := h.store.Del(args...)
 		return resp.Value{Type: "integer", Num: count}
 
+	case "KEYS":
+		if len(args) != 1 {
+			return resp.Value{Type: "error", Str: "ERR wrong number of arguments for 'keys' command"}
+		}
+		keys := h.store.Keys(args[0])
+		result := make([]resp.Value, len(keys))
+		for i, k := range keys {
+			result[i] = resp.Value{Type: "bulk", Bulk: k}
+		}
+		return resp.Value{Type: "array", Array: result}
+
 	case "HSET":
 		if len(args) < 3 || len(args)%2 != 1 {
 			return resp.Value{Type: "error", Str: "ERR wrong number of arguments for 'hset' command"}
@@ -242,6 +253,35 @@ func (h *Handler) handleCommand(command string, args []string) resp.Value {
 			return resp.Value{Type: "null-bulk"}
 		}
 		return resp.Value{Type: "integer", Num: isMember}
+
+	case "EXISTS":
+		if len(args) < 1 {
+			return resp.Value{Type: "error", Str: "ERR wrong number of arguments for 'exists' command"}
+		}
+		count := h.store.Exists(args...)
+		return resp.Value{Type: "integer", Num: count}
+
+	case "EXPIRE":
+		if len(args) != 2 {
+			return resp.Value{Type: "error", Str: "ERR wrong number of arguments for 'expire' command"}
+		}
+		seconds, err := strconv.Atoi(args[1])
+		if err != nil {
+			return resp.Value{Type: "error", Str: "ERR value is not an integer or out of range"}
+		}
+		if h.store.Expire(args[0], seconds) {
+			return resp.Value{Type: "integer", Num: 1}
+		}
+		return resp.Value{Type: "integer", Num: 0}
+
+	case "TTL":
+		if len(args) != 1 {
+			return resp.Value{Type: "error", Str: "ERR wrong number of arguments for 'ttl' command"}
+		}
+		return resp.Value{Type: "integer", Num: h.store.TTL(args[0])}
+
+	case "DBSIZE":
+		return resp.Value{Type: "integer", Num: h.store.DBSize()}
 
 	case "INFO":
 		return resp.Value{Type: "bulk", Bulk: h.store.Info()}
