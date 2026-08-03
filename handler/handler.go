@@ -53,6 +53,16 @@ func (h *Handler) HandleConnection(conn net.Conn) {
 		if command == "AUTH" && response.Type == "simple-string" {
 			authenticated = true
 		}
+		if command == "HELLO" && response.Type != "error" {
+			// HELLO with AUTH authenticated the connection
+			if !authenticated && len(args) >= 4 && strings.ToUpper(args[1]) == "AUTH" {
+				authenticated = true
+			}
+			// If no password is set, HELLO also means authenticated
+			if h.password == "" {
+				authenticated = true
+			}
+		}
 		conn.Write(response.Marshal())
 	}
 }
@@ -262,21 +272,30 @@ func (h *Handler) handleHello(args []string) resp.Value {
 		return resp.Value{Type: "error", Str: "ERR unsupported protocol version"}
 	}
 
-	// RESP3 authentication via AUTH in HELLO args (optional)
-	if len(args) >= 3 && strings.ToUpper(args[1]) == "AUTH" {
-		if h.password != "" && args[2] != h.password {
+	// RESP3 authentication via AUTH in HELLO args
+	// Format: HELLO <ver> AUTH <username> <password>
+	if len(args) >= 4 && strings.ToUpper(args[1]) == "AUTH" {
+		if h.password != "" && args[3] != h.password {
 			return resp.Value{Type: "error", Str: "WRONGPASS invalid username-password pair or user is disabled."}
 		}
+	} else if h.password != "" {
+		// Password is set but HELLO without AUTH was sent
+		return resp.Value{Type: "error", Str: "NOAUTH Authentication required."}
 	}
 
-	// Return RESP2 hello response (map as flat array of key-value pairs)
+	proto := version
+	if proto != 2 && proto != 3 {
+		proto = 2
+	}
+
+	// Return hello response (flat array of key-value pairs for wide client compatibility)
 	keyValues := []resp.Value{
 		{Type: "bulk", Bulk: "server"},
 		{Type: "bulk", Bulk: "my-redis-go"},
 		{Type: "bulk", Bulk: "version"},
 		{Type: "bulk", Bulk: "1.0.0"},
 		{Type: "bulk", Bulk: "proto"},
-		{Type: "integer", Num: 2}, // We only support RESP2 for now
+		{Type: "integer", Num: proto},
 		{Type: "bulk", Bulk: "id"},
 		{Type: "integer", Num: 1},
 		{Type: "bulk", Bulk: "mode"},
