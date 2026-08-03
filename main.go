@@ -16,15 +16,19 @@ const defaultPort = "6379"
 
 func main() {
 	port := defaultPort
+	var password string
 	if len(os.Args) > 1 {
 		port = os.Args[1]
+	}
+	if len(os.Args) > 2 {
+		password = os.Args[2]
 	}
 
 	// Initialize the in-memory store
 	dataStore := store.New()
 
 	// Create command handler
-	cmdHandler := handler.New(dataStore)
+	cmdHandler := handler.New(dataStore, password)
 
 	// Start listening
 	listener, err := net.Listen("tcp", ":"+port)

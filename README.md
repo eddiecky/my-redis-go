@@ -15,6 +15,7 @@ Inspired by the tutorial series [Building Your Redis From Scratch](https://mediu
   - **Lists**: `LPUSH`, `RPUSH`, `LRANGE`, `LPOP`, `RPOP`
   - **Sets**: `SADD`, `SMEMBERS`, `SREM`, `SISMEMBER`
 - **TTL Expiration**: `SET` with `EX` (seconds) and `PX` (milliseconds) expiration support
+- **Authentication**: Optional `AUTH` password protection
 - **Concurrent Connections**: Goroutine-per-connection model for handling multiple clients simultaneously
 - **Redis Client Compatible**: Works out of the box with `redis-cli` and any standard Redis client library
 
@@ -63,11 +64,14 @@ go build -o my-redis-go .
 ### Run
 
 ```bash
-# Default port (6379)
+# Default port (6379), no password
 ./my-redis-go
 
 # Custom port
 ./my-redis-go 6380
+
+# With password authentication
+./my-redis-go 6379 mypassword
 ```
 
 ### Test with redis-cli
@@ -118,6 +122,35 @@ OK
 OK
 ```
 
+### Authentication (Optional)
+
+Start the server with a password:
+
+```bash
+./my-redis-go 6379 mypassword
+```
+
+**With redis-cli:**
+```bash
+redis-cli -p 6379
+> AUTH mypassword
+OK
+> PING
+PONG
+```
+
+**With Node.js (`ioredis`):**
+```javascript
+const Redis = require('ioredis');
+const redis = new Redis({
+    host: '127.0.0.1',
+    port: 6379,
+    password: 'mypassword',
+});
+
+await redis.ping(); // "PONG"
+```
+
 ---
 
 ## Supported Commands
@@ -157,6 +190,7 @@ OK
 | Command | Description |
 |---------|-------------|
 | `PING` | Test server connectivity |
+| `AUTH password` | Authenticate with password |
 | `INFO` | Get server information |
 | `FLUSHDB` | Remove all keys |
 

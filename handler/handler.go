@@ -12,12 +12,13 @@ import (
 
 // Handler processes RESP commands
 type Handler struct {
-	store *store.Store
+	store    *store.Store
+	password string
 }
 
 // New creates a new command handler
-func New(s *store.Store) *Handler {
-	return &Handler{store: s}
+func New(s *store.Store, password string) *Handler {
+	return &Handler{store: s, password: password}
 }
 
 // HandleConnection handles a single client connection
@@ -25,6 +26,7 @@ func (h *Handler) HandleConnection(conn net.Conn) {
 	defer conn.Close()
 
 	reader := resp.NewResp(conn)
+	authenticated := h.password == ""
 
 	for {
 		value, err := reader.Read()
@@ -42,7 +44,15 @@ func (h *Handler) HandleConnection(conn net.Conn) {
 			args = append(args, value.Array[i].Bulk)
 		}
 
+		if !authenticated && command != "AUTH" {
+			conn.Write(resp.Value{Type: "error", Str: "NOAUTH Authentication required."}.Marshal())
+			continue
+		}
+
 		response := h.handleCommand(command, args)
+		if command == "AUTH" && response.Type == "simple-string" {
+			authenticated = true
+		}
 		conn.Write(response.Marshal())
 	}
 }
@@ -54,6 +64,18 @@ func (h *Handler) handleCommand(command string, args []string) resp.Value {
 			return resp.Value{Type: "simple-string", Str: "PONG"}
 		}
 		return resp.Value{Type: "simple-string", Str: h.store.Ping()}
+
+	case "AUTH":
+		if len(args) != 1 {
+			return resp.Value{Type: "error", Str: "ERR wrong number of arguments for 'auth' command"}
+		}
+		if h.password == "" {
+			return resp.Value{Type: "error", Str: "ERR Client sent AUTH, but no password is set"}
+		}
+		if args[0] == h.password {
+			return resp.Value{Type: "simple-string", Str: "OK"}
+		}
+		return resp.Value{Type: "error", Str: "ERR invalid password"}
 
 	case "SET":
 		if len(args) < 2 {
